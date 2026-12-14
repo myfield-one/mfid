@@ -2,12 +2,12 @@
 
 ## Document And Proof-Chain Verification
 
-A DID document by itself is not a trusted mfid state. Trust-sensitive callers
-must verify the document and proof-chain together with `verifyMfidProfile`.
+Before trusting a DID document, the client or service must pass it and its
+proof-chain to `verifyMfidProfile` and check that verification succeeds.
 
 ## Key And Proof Material
 
-The DID document stores active owner public keys as normalized P-256
+The DID document stores active owner public keys as normalized P-256 or AKP
 `publicKeyJwk` values. Public keys are needed so verifiers can check owner
 proof signatures without a private registry lookup. Private keys are never
 stored by the package.
@@ -20,7 +20,7 @@ For `jwk.sign` owner proofs, the proof-chain stores:
 - `signature`
 
 These fields are the minimum material needed to bind a signature to one owner
-method, one document proof challenge, and the declared `ES256` algorithm. The
+method, one document proof challenge, and the algorithm declared by the proof. The
 private JWK, key creation time, key label, device label, and key storage policy
 are not mfid proof-chain material.
 
@@ -49,6 +49,25 @@ attestation, AAGUID, PRF output, and authenticator extension output must not be
 stored in the proof-chain. Authenticator extension output is rejected by default
 because it can add fingerprinting surface; accepting it must be an explicit
 caller choice.
+
+## Post-Quantum Verification
+
+A trusted document pin protects the snapshot at its version. If ES256
+signatures become forgeable, a different classical history could still lead
+to the same pinned snapshot. If the pinned snapshot has only classical
+owners, forged extensions may also satisfy the update rules.
+
+For ML-DSA-65, verification returns `ALGORITHM_UNAVAILABLE` when neither
+native WebCrypto nor optional noble can verify with the required context.
+The verifier chooses a backend before checking the proof. An invalid
+signature is rejected by that backend. Before enabling ML-DSA-65 owners,
+deploy a compatible `@myfield/mfid` version to the clients and services that
+verify the profile. Check ML-DSA-65 verification in each target runtime
+and signing with the required context on every owner device.
+
+The optional `@noble/post-quantum` fallback is used for verification only and
+has not been independently audited. Install with `--omit=optional` to use
+native WebCrypto alone.
 
 ## Time And Metadata Minimization
 

@@ -27,9 +27,9 @@ user-controlled devices that hold owner keys and can produce owner proofs.
 Devices, transports, or storage nodes that do not hold owner keys may store,
 relay, or sync mfid profiles, but they are not owners or authorities.
 
-Because transport and storage are not trusted for freshness, clients and
-trust-sensitive callers must remember the latest accepted version and chain-head
-hash for each DID and reject stale, rolled-back, or non-descendant states.
+Clients and services that accept profiles must retain the latest accepted
+document version and hash for each DID in trusted storage. They use that
+pin to reject rollback or a conflicting snapshot at the pinned version.
 
 An mfid profile is self-contained for verification: verifiers can validate the
 supplied identity state from the DID document, proof-chain, and owner proofs
@@ -40,9 +40,9 @@ is not trusted by shape alone: verifiers must validate the document together
 with its proof-chain.
 
 The genesis proof-chain entry binds `did:mfid:<mfid>` to `#owner-0` by checking
-that `deriveMfid(owner-0.publicKeyJwk) === <mfid>`. Later entries keep the same
-DID and prove state continuity with document hashes, previous chain hashes, and
-owner proofs from the previous and next owner sets.
+that the identifier matches `deriveMfid({ publicKeyJwk })` for that owner.
+Later entries keep the same DID and prove continuity using document hashes,
+previous chain hashes, and owner proofs from the previous and next owner sets.
 
 A verifier accepts the current profile only when the supplied DID document
 matches the proof-chain head.
@@ -64,15 +64,15 @@ helper implements that rule.
 The v1 document is a narrow DID Core-compatible profile:
 
 - `$schema`: `https://myfield.one/v1/schemas/mfid-document.json`
-- `@context`: includes the DID Core context and the v1 mfid context URL.
+- `@context`: includes the DID Core and JWS 2020 contexts.
 - `id`: the full `did:mfid:<mfid>` DID.
 - `verificationMethod`: owner methods only in v1.
 - `authentication`, `capabilityInvocation`, and `assertionMethod`: active owner
   relationships.
 - `version`: a monotonic document version number.
 
-v1 uses `JsonWebKey2020` verification methods with P-256 `publicKeyJwk`
-material. See [mfid document profile v1](mfid-document-profile-v1.md) for the
+v1 uses `JsonWebKey2020` verification methods with P-256 or ML-DSA-65 (AKP)
+`publicKeyJwk` material. See [mfid document profile v1](mfid-document-profile-v1.md) for the
 current algorithm support and extension boundary.
 
 ## Method Operations
@@ -87,8 +87,9 @@ selected.
 ### Update
 
 Update builds the next DID document from a current document and proof-chain.
-mfid v1 uses a personal default owner update policy: one current owner proof plus
-one next-state owner proof. Stronger governance models, including
+mfid v1 uses a personal default owner update policy: one proof from a current
+owner of the highest algorithm class plus one next-state owner proof (see
+[update coverage](mfid-proof-chain-v1.md#update-coverage)). Stronger governance models, including
 protected owners, threshold approval, recovery, and organization policies, may be
 added by future extensions.
 
@@ -111,8 +112,10 @@ document as the DID resolution result and expose the proof-chain as
 method-specific metadata or through a profile API. Trust-sensitive callers must
 verify the DID document together with its proof-chain.
 
-The mfid verifier checks validity, not freshness. Anti-rollback is enforced by
-the storage, sync, resolver, or client state that accepts a profile.
+Clients and services can pass their last accepted document version and hash
+to `verifyMfidProfile` as a trusted pin. Detecting a newer head elsewhere
+requires freshness evidence from the application. See the
+[limits of pinning classical history](security-privacy.md#post-quantum-verification).
 
 ## Security And Privacy
 

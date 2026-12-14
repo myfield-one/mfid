@@ -31,7 +31,9 @@ across applications or third-party services.
   `publicKeyJwk`.
 - Method-specific proof-chain creation, append, and verification.
 - Deterministic JSON and hash helpers used by the v1 profile.
-- Owner proof verification for `jwk.sign` and `webauthn.get`.
+- ES256 and ML-DSA-65 owner proofs via `jwk.sign`, and ES256 proofs via
+  `webauthn.get`.
+- Optional document-state pinning against rollback and conflicting snapshots.
 - JSON schema snapshots and cross-implementation test vectors.
 
 ## What Is Out Of Scope
@@ -39,32 +41,52 @@ across applications or third-party services.
 - Product registration policy, bootstrap artifacts, grants, sessions, and UI.
 - Resolver hosting, registry writes, and network transport.
 
-## Usage
-
-For API usage, read the runnable example below — it covers document creation,
-genesis proof-chain creation, and profile verification end to end. See
-[docs/api.md](docs/api.md) for the full helper list.
-
-## Minimal Example
-
-The runnable minimal example creates a P-256 owner key, creates an mfid DID
-document, signs the genesis document proof, creates a proof-chain, and verifies
-the resulting profile.
+## Install
 
 ```sh
-npm run example:minimal
+npm install @myfield/mfid
 ```
 
-The command prints a JSON object with `verified: true`, the generated DID,
-document hash, and proof-chain head hash.
+## Examples
 
-To also print the generated profile before the verification result:
+From a repository checkout, install development dependencies and verify two
+pre-signed profiles offline:
 
 ```sh
-MFID_EXAMPLE_PRINT_PROFILE=1 npm run example:minimal
+npm ci
+npm run example:verify
 ```
 
-Source: [examples/minimal.mjs](examples/minimal.mjs).
+| Command | What it shows |
+| --- | --- |
+| `npm run example:verify` | Verify the [ES256](examples/es256-profile.json) and [ML-DSA-65](examples/ml-dsa-profile.json) profiles. |
+| `npm run example:minimal` | Create and verify an [ES256 genesis profile](examples/minimal.mjs). |
+| `npm run example:ml-dsa` | Create an [ML-DSA-65 genesis profile](examples/ml-dsa.mjs) and sign with the required context. |
+
+Set `MFID_EXAMPLE_PRINT_PROFILE=1` with `example:minimal` to print the generated
+profile. See the [TypeScript API](docs/api.md) for integration and the
+[upgrade notes](https://github.com/myfield-one/mfid/blob/main/CHANGELOG.md)
+for changes since `0.9.0`.
+
+## Runtime Support
+
+| Operation | Node.js support |
+| --- | --- |
+| ES256 profiles | 20+ |
+| ML-DSA-65 verification | Native WebCrypto on 24.8+, or optional noble on 20.19+ |
+| Native ML-DSA-65 signing in the example | 24.8+ |
+
+ML-DSA-65 verification prefers native WebCrypto with non-empty contexts and
+falls back to optional
+[`@noble/post-quantum`](https://github.com/paulmillr/noble-post-quantum).
+Install with `--omit=optional` for native-only verification. Browser builds
+using the fallback resolve noble through a bundler or import map.
+
+Use `supportsVerification("ML-DSA-65")` to check each deployment's
+ability to verify proofs. The application generates keys and signs proofs
+with its signing backend. Node implements the
+[WICG ML-DSA WebCrypto API](https://wicg.github.io/webcrypto-modern-algos/#ml-dsa)
+as experimental.
 
 ## Documentation
 

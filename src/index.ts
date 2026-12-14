@@ -1,3 +1,12 @@
+import {
+  ML_DSA_65,
+  ML_DSA_65_PUBLIC_KEY_LENGTH,
+  ML_DSA_65_SIGNATURE_LENGTH,
+  MlDsaUnavailableError,
+  probeMlDsa65,
+  verifyMlDsa65,
+} from "./ml-dsa.js";
+
 export const MFID_DOCUMENT_V1_SCHEMA_ID = "https://myfield.one/v1/schemas/mfid-document.json";
 export const MFID_PROOF_CHAIN_V1_SCHEMA_ID = "https://myfield.one/v1/schemas/mfid-proof-chain.json";
 
@@ -10,15 +19,19 @@ export type MfidProfileVersion = "mfid-v1";
 export type MfidCreateOwnerProofPolicy = "first-owner-only" | "all-owners";
 export type ValidationResult = { ok: true } | { ok: false; error: string };
 
+export type MfidAlgorithm = "ES256" | typeof ML_DSA_65;
+export type MfidPublicJwk = JsonWebKey & { pub?: string };
+export type MfidAkpPublicJwk = MfidPublicJwk & { kty: "AKP"; alg: typeof ML_DSA_65; pub: string };
+
 export type MfidOwnerKeyInput = {
-  publicKeyJwk: JsonWebKey;
+  publicKeyJwk: MfidPublicJwk;
 };
 
 export type MfidVerificationMethodV1 = {
   id: string;
   type: "JsonWebKey2020";
   controller: string;
-  publicKeyJwk: JsonWebKey;
+  publicKeyJwk: MfidPublicJwk;
 };
 
 export type MfidDocumentV1 = {
@@ -43,7 +56,7 @@ export type MfidJwkOwnerProofV1 = {
   type: "jwk.sign";
   verificationMethod: string;
   challengeHash: string;
-  alg: "ES256";
+  alg: MfidAlgorithm;
   signature: string;
 };
 
@@ -76,11 +89,12 @@ export type MfidProofChainV1 = {
 };
 
 export type VerifyMfidProfileOptions = {
-  webauthn: {
+  webauthn?: {
     allowedRpIds: string[];
     allowedOrigins: string[];
     allowAuthenticatorExtensions?: boolean;
   };
+  pinned?: { version: number; documentHash: string };
   ownerProofPolicy: {
     createOwnerProofs: MfidCreateOwnerProofPolicy;
   };
@@ -110,6 +124,17 @@ const PUBLIC_P256_JWK_SCHEMA = {
   },
 } as const;
 
+const PUBLIC_ML_DSA_JWK_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["kty", "alg", "pub"],
+  properties: {
+    kty: { const: "AKP" },
+    alg: { enum: [ML_DSA_65] },
+    pub: { type: "string", pattern: "^[A-Za-z0-9_-]{2602}[AEIMQUYcgkosw048]$" },
+  },
+} as const;
+
 const MFID_OWNER_PROOF_SCHEMA = {
   oneOf: [
     {
@@ -133,7 +158,7 @@ const MFID_OWNER_PROOF_SCHEMA = {
         type: { const: "jwk.sign" },
         verificationMethod: { type: "string" },
         challengeHash: { type: "string", pattern: "^[a-f0-9]{64}$" },
-        alg: { const: "ES256" },
+        alg: { enum: ["ES256", ML_DSA_65] },
         signature: { type: "string" },
       },
     },
@@ -174,7 +199,7 @@ const MFID_DOCUMENT_SCHEMA_CORE = {
           id: { type: "string", pattern: "^did:mfid:[a-f0-9]{32}#owner-(?:0|[1-9][0-9]*)$" },
           type: { const: "JsonWebKey2020" },
           controller: { type: "string" },
-          publicKeyJwk: PUBLIC_P256_JWK_SCHEMA,
+          publicKeyJwk: { oneOf: [PUBLIC_P256_JWK_SCHEMA, PUBLIC_ML_DSA_JWK_SCHEMA] },
         },
       },
     },
@@ -271,13 +296,9 @@ export async function computeMfidProofChainEntryHash(entryCore: Omit<MfidProofCh
 }
 
 export async function deriveMfid(ownerKey: MfidOwnerKeyInput): Promise<string> {
-  const publicJwk = normalizePublicP256Jwk(ownerKey.publicKeyJwk);
-  const x = b64urlToBytes(String(publicJwk.x));
-  const y = b64urlToBytes(String(publicJwk.y));
-  const combined = new Uint8Array(x.length + y.length);
-  combined.set(x, 0);
-  combined.set(y, x.length);
-  return (await sha256Hex(combined)).slice(0, 32);
+  const algorithm = algorithmForKey(ownerKey.publicKeyJwk);
+  const key = algorithm.normalize(ownerKey.publicKeyJwk);
+  return (await sha256Hex(algorithm.derivationInput(key))).slice(0, 32);
 }
 
 export async function createMfidDocument(input: {
@@ -290,9 +311,9 @@ export async function createMfidDocument(input: {
   genesisOwnerMethodId: string;
   ownerMethodIds: string[];
 }> {
-  const owners = [input.genesisOwner, ...(input.additionalOwners || [])].map((owner) => normalizePublicP256Jwk(owner.publicKeyJwk));
+  const owners = [input.genesisOwner, ...(input.additionalOwners || [])].map((owner) => normalizeOwnerKey(owner.publicKeyJwk));
   assertUniqueOwnerKeys(owners);
-  const mfid = await deriveMfid({ publicKeyJwk: owners[0] as JsonWebKey });
+  const mfid = await deriveMfid({ publicKeyJwk: owners[0] as MfidPublicJwk });
   const did = `did:mfid:${mfid}`;
   const verificationMethod = owners.map((publicKeyJwk, index) => ({
     id: `${did}#owner-${index}`,
@@ -339,7 +360,7 @@ export async function updateMfidDocument(input: {
     throw new Error("current document does not match proof-chain head document");
   }
 
-  const nextOwnerKeys = input.nextOwners.map((owner) => normalizePublicP256Jwk(owner.publicKeyJwk));
+  const nextOwnerKeys = input.nextOwners.map((owner) => normalizeOwnerKey(owner.publicKeyJwk));
   if (nextOwnerKeys.length < 1) throw new Error("nextOwners must not be empty");
   assertUniqueOwnerKeys(nextOwnerKeys);
 
@@ -382,17 +403,31 @@ export async function updateMfidDocument(input: {
   return { document, addedOwnerMethodIds, removedOwnerMethodIds };
 }
 
-export async function prepareMfidDocumentProof(document: MfidDocumentV1): Promise<{
+export async function prepareMfidDocumentProof(
+  document: MfidDocumentV1,
+  signer: MfidOwnerKeyInput
+): Promise<{
   documentHash: string;
   proofPayload: MfidDocumentProofPayloadV1;
   challengeHash: string;
+  alg: MfidAlgorithm;
+  signingInput: Uint8Array;
+  context?: Uint8Array;
 }> {
   assertValidation(validateMfidDocument(document));
+  if (!signer?.publicKeyJwk) throw new Error("signer.publicKeyJwk required");
+  const key = signer.publicKeyJwk;
+  const algorithm = algorithmForKey(key);
+  algorithm.normalize(key);
   const proofPayload = await computeMfidDocumentProofPayload(document);
+  const challengeHash = await sha256Hex(canonicalJson(proofPayload));
   return {
     documentHash: proofPayload.documentHash,
     proofPayload,
-    challengeHash: await sha256Hex(canonicalJson(proofPayload)),
+    challengeHash,
+    alg: algorithm.name,
+    signingInput: new TextEncoder().encode(challengeHash),
+    ...(algorithm.context ? { context: new TextEncoder().encode(algorithm.context) } : {}),
   };
 }
 
@@ -472,6 +507,9 @@ export async function verifyMfidProfile(
     if (canonicalJson(lastEntry.document) !== canonicalJson(input.didDocument)) {
       return fail("DOCUMENT_MISMATCH", "record head document mismatch");
     }
+    if (options.pinned && input.proofChain.entries[options.pinned.version - 1]?.documentHash !== options.pinned.documentHash) {
+      return fail("NOT_DESCENDANT", "proof-chain does not contain the pinned document at its version");
+    }
     const mfid = parseMfid(input.didDocument.id);
     if (!mfid) return fail("INVALID_DOCUMENT", "invalid did id");
     return {
@@ -484,7 +522,8 @@ export async function verifyMfidProfile(
       ownerMethods: getActiveOwnerMethods(input.didDocument),
     };
   } catch (err) {
-    return fail("VERIFY_ERROR", err instanceof Error ? err.message : String(err));
+    const code = err instanceof AlgorithmError ? err.code : "VERIFY_ERROR";
+    return fail(code, err instanceof Error ? err.message : String(err));
   }
 }
 
@@ -576,14 +615,16 @@ async function verifyProofChainEntry(input: {
       return { ok: false, error: "did id does not bind to genesis owner public key" };
     }
   }
+  for (const method of entry.document.verificationMethod) {
+    const { name } = algorithmForKey(method.publicKeyJwk);
+    if (!(await supportsVerification(name))) throw new AlgorithmError("ALGORITHM_UNAVAILABLE", name);
+  }
+  const methods = proofMethods(previousEntry?.document, entry.document);
+  const challengeHash = await computeMfidDocumentChallengeHash(entry.document);
   for (const proof of entry.proofs) {
-    const methods = [
-      ...(previousEntry ? previousEntry.document.verificationMethod : []),
-      ...entry.document.verificationMethod,
-    ].filter((method, index, all) => all.findIndex((item) => item.id === method.id) === index);
-    const method = methods.find((item) => item.id === proof.verificationMethod) || null;
+    const method = methods.get(proof.verificationMethod);
     if (!method) return { ok: false, error: "entry proof verificationMethod not found" };
-    const proofResult = await verifyMfidProofWithMethod(entry.document, proof, method, input.options);
+    const proofResult = await verifyMfidProofWithMethod(challengeHash, proof, method, input.options);
     if (!proofResult.ok) return proofResult;
   }
   return { ok: true };
@@ -605,7 +646,7 @@ function validateCreateOwnerProofCoverage(
       return { ok: false, error: "genesis proof must use active owner method" };
     }
   }
-  return validateProofShapes(document, proofs);
+  return validateProofAlgorithms(undefined, document, proofs);
 }
 
 function validateUpdateOwnerProofCoverage(
@@ -615,47 +656,77 @@ function validateUpdateOwnerProofCoverage(
 ): ValidationResult {
   if (previousDocument.id !== nextDocument.id) return { ok: false, error: "did mismatch" };
   if (nextDocument.version !== previousDocument.version + 1) return { ok: false, error: "document version must increase by exactly 1" };
-  const previousOwnerIds = new Set(previousDocument.authentication);
+  const previousOwners = getActiveOwnerMethods(previousDocument);
+  const pqOwners = previousOwners.filter((method) => algorithmForKey(method.publicKeyJwk).class === "pq");
+  const previousOwnerIds = new Set((pqOwners.length ? pqOwners : previousOwners).map((method) => method.id));
+  const eligibleIds = new Set([...previousDocument.authentication, ...nextDocument.authentication]);
   const nextOwnerIds = new Set(nextDocument.authentication);
   let coversPreviousOwner = false;
   let coversNextOwner = false;
   for (const proof of proofs) {
     if (previousOwnerIds.has(proof.verificationMethod)) coversPreviousOwner = true;
     if (nextOwnerIds.has(proof.verificationMethod)) coversNextOwner = true;
-    if (!previousOwnerIds.has(proof.verificationMethod) && !nextOwnerIds.has(proof.verificationMethod)) {
+    if (!eligibleIds.has(proof.verificationMethod)) {
       return { ok: false, error: "entry proof must use previous or next owner method" };
     }
   }
-  if (!coversPreviousOwner) return { ok: false, error: "entry proofs must cover previous owner" };
+  if (!coversPreviousOwner) {
+    return {
+      ok: false,
+      error: pqOwners.length ? "entry proofs must cover a previous post-quantum owner" : "entry proofs must cover previous owner",
+    };
+  }
   if (!coversNextOwner) return { ok: false, error: "entry proofs must cover next owner" };
-  return validateProofShapes(nextDocument, proofs);
+  return validateProofAlgorithms(previousDocument, nextDocument, proofs);
 }
 
-function validateProofShapes(document: MfidDocumentV1, proofs: MfidOwnerProofV1[]): ValidationResult {
-  void document;
+function proofMethods(previous: MfidDocumentV1 | undefined, next: MfidDocumentV1): Map<string, MfidVerificationMethodV1> {
+  const methods = [...next.verificationMethod, ...(previous?.verificationMethod ?? [])];
+  return new Map(methods.map((method) => [method.id, method]));
+}
+
+function validateProofAlgorithms(
+  previous: MfidDocumentV1 | undefined,
+  next: MfidDocumentV1,
+  proofs: MfidOwnerProofV1[]
+): ValidationResult {
+  const methods = proofMethods(previous, next);
   for (const proof of proofs) {
     const proofShape = validateMfidOwnerProof(proof);
     if (!proofShape.ok) return proofShape;
+    const method = methods.get(proof.verificationMethod);
+    if (!method) return { ok: false, error: "entry proof verificationMethod not found" };
+    const algorithm = algorithmForKey(method.publicKeyJwk);
+    if (proof.type === "jwk.sign" && proof.alg !== algorithm.name) {
+      return { ok: false, error: "proof.alg does not match owner key algorithm" };
+    }
+    if (proof.type === "webauthn.get" && !algorithm.verifyWebauthn) {
+      return { ok: false, error: "owner key algorithm does not support webauthn.get" };
+    }
   }
   return { ok: true };
 }
 
 async function verifyMfidProofWithMethod(
-  document: MfidDocumentV1,
+  expectedChallengeHash: string,
   proof: MfidOwnerProofV1,
   method: MfidVerificationMethodV1,
   options: VerifyMfidProfileOptions
 ): Promise<ValidationResult> {
-  const expectedChallengeHash = (await computeMfidDocumentChallengeHash(document)).toLowerCase();
-  if (proof.verificationMethod !== method.id) return { ok: false, error: "proof verificationMethod mismatch" };
   if (proof.challengeHash.toLowerCase() !== expectedChallengeHash) return { ok: false, error: "proof challengeHash mismatch" };
-  if (proof.type === "jwk.sign") return verifyJwkOwnerProof(method.publicKeyJwk, proof.signature, expectedChallengeHash);
-  return verifyWebauthnOwnerProof(method.publicKeyJwk, proof, expectedChallengeHash, options);
+  const algorithm = algorithmForKey(method.publicKeyJwk);
+  if (proof.type === "jwk.sign") return algorithm.verify(method.publicKeyJwk, proof.signature, expectedChallengeHash);
+  if (!algorithm.verifyWebauthn) return { ok: false, error: "owner key algorithm does not support webauthn.get" };
+  const webauthn = options.webauthn;
+  if (!webauthn || !Array.isArray(webauthn.allowedRpIds) || !Array.isArray(webauthn.allowedOrigins)) {
+    throw new Error("webauthn allowedRpIds and allowedOrigins required");
+  }
+  return algorithm.verifyWebauthn(method.publicKeyJwk, proof, expectedChallengeHash, webauthn);
 }
 
 async function verifyJwkOwnerProof(publicJwk: JsonWebKey, signature: string, challengeHash: string): Promise<ValidationResult> {
   try {
-    const key = await crypto.subtle.importKey("jwk", publicJwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+    const key = await importEs256Key(crypto.subtle, publicJwk);
     const ok = await verifyEcdsaSignature(key, b64urlToBytes(signature), new TextEncoder().encode(challengeHash));
     return ok ? { ok: true } : { ok: false, error: "proof signature verification failed" };
   } catch {
@@ -667,10 +738,10 @@ async function verifyWebauthnOwnerProof(
   publicJwk: JsonWebKey,
   proof: MfidWebauthnOwnerProofV1,
   expectedChallengeHash: string,
-  options: VerifyMfidProfileOptions
+  options: NonNullable<VerifyMfidProfileOptions["webauthn"]>
 ): Promise<ValidationResult> {
-  const allowedRpIds = normalizeList(options.webauthn.allowedRpIds);
-  const allowedOrigins = normalizeList(options.webauthn.allowedOrigins);
+  const allowedRpIds = normalizeList(options.allowedRpIds);
+  const allowedOrigins = normalizeList(options.allowedOrigins);
   if (!allowedRpIds.length) return { ok: false, error: "allowedRpIds is empty" };
   if (!allowedOrigins.length) return { ok: false, error: "allowedOrigins is empty" };
   let clientData: { type?: string; challenge?: string; origin?: string } = {};
@@ -702,7 +773,7 @@ async function verifyWebauthnOwnerProof(
   const flags = authData[32] || 0;
   if ((flags & 0x01) !== 0x01) return { ok: false, error: "proof flags require user presence" };
   if ((flags & 0x04) !== 0x04) return { ok: false, error: "proof flags require user verification" };
-  if ((flags & 0x80) === 0x80 && options.webauthn.allowAuthenticatorExtensions !== true) {
+  if ((flags & 0x80) === 0x80 && options.allowAuthenticatorExtensions !== true) {
     return { ok: false, error: "proof authenticator extensions not allowed" };
   }
   const rpIdHash = authData.slice(0, 32);
@@ -712,7 +783,7 @@ async function verifyWebauthnOwnerProof(
   }
   if (!rpMatched) return { ok: false, error: "proof rpIdHash not allowed" };
   try {
-    const key = await crypto.subtle.importKey("jwk", publicJwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+    const key = await importEs256Key(crypto.subtle, publicJwk);
     const clientDataHash = new Uint8Array(await crypto.subtle.digest("SHA-256", toArrayBuffer(clientDataBytes)));
     const signedData = concatBytes(authData, clientDataHash);
     const ok = await verifyEcdsaSignature(key, b64urlToBytes(proof.signature), signedData);
@@ -791,7 +862,15 @@ function validateMfidOwnerProof(value: unknown): ValidationResult {
   if (!String(proof.verificationMethod || "").trim()) return { ok: false, error: "proof.verificationMethod required" };
   if (!isHex64(String(proof.challengeHash || "").toLowerCase())) return { ok: false, error: "invalid proof.challengeHash format" };
   if (!String(proof.signature || "").trim()) return { ok: false, error: "proof.signature required" };
-  if (proof.type === "jwk.sign" && proof.alg !== "ES256") return { ok: false, error: "invalid proof.alg" };
+  if (proof.type === "jwk.sign") {
+    if (typeof proof.alg !== "string" || !proof.alg) return { ok: false, error: "invalid proof.alg" };
+    const { signatureLength } = requireAlgorithm(proof.alg);
+    if (signatureLength !== undefined && (
+      typeof proof.signature !== "string" ||
+      proof.signature.length !== Math.ceil(signatureLength * 4 / 3) ||
+      /[^A-Za-z0-9_-]/.test(proof.signature)
+    )) return { ok: false, error: "invalid proof.signature encoding" };
+  }
   if (proof.type === "webauthn.get") {
     if (!String(proof.clientDataJSON || "").trim()) return { ok: false, error: "proof.clientDataJSON required" };
     if (!String(proof.authenticatorData || "").trim()) return { ok: false, error: "proof.authenticatorData required" };
@@ -816,9 +895,12 @@ function assertVerifyOptions(options: VerifyMfidProfileOptions): void {
   if (options.ownerProofPolicy.createOwnerProofs !== "first-owner-only" && options.ownerProofPolicy.createOwnerProofs !== "all-owners") {
     throw new Error("invalid ownerProofPolicy.createOwnerProofs");
   }
-  if (!options.webauthn || !Array.isArray(options.webauthn.allowedRpIds) || !Array.isArray(options.webauthn.allowedOrigins)) {
-    throw new Error("webauthn allowedRpIds and allowedOrigins required");
-  }
+  if (options.pinned !== undefined && (
+    !Number.isSafeInteger(options.pinned?.version) ||
+    options.pinned.version < 1 ||
+    typeof options.pinned.documentHash !== "string" ||
+    !isHex64(options.pinned.documentHash)
+  )) throw new Error("invalid pinned state");
 }
 
 function validateMethodIdentityTransition(
@@ -913,11 +995,11 @@ function normalizeVerificationMethod(method: MfidVerificationMethodV1): MfidVeri
     id: String(method.id || "").trim(),
     type: "JsonWebKey2020",
     controller: String(method.controller || "").trim(),
-    publicKeyJwk: normalizePublicP256Jwk(method.publicKeyJwk),
+    publicKeyJwk: normalizeOwnerKey(method.publicKeyJwk),
   };
 }
 
-function assertUniqueOwnerKeys(keys: JsonWebKey[]): void {
+function assertUniqueOwnerKeys(keys: MfidPublicJwk[]): void {
   const seen = new Set<string>();
   for (const key of keys) {
     const id = ownerKeyId(key);
@@ -926,9 +1008,146 @@ function assertUniqueOwnerKeys(keys: JsonWebKey[]): void {
   }
 }
 
-function ownerKeyId(jwk: JsonWebKey): string {
-  const normalized = normalizePublicP256Jwk(jwk);
-  return `${normalized.x}.${normalized.y}`;
+type AlgorithmDefinition = {
+  name: MfidAlgorithm;
+  class: "classical" | "pq";
+  kty: "EC" | "AKP";
+  curve?: string;
+  context?: string;
+  signatureLength?: number;
+  normalize: (jwk: MfidPublicJwk) => MfidPublicJwk;
+  identity: (jwk: MfidPublicJwk) => string;
+  derivationInput: (jwk: MfidPublicJwk) => Uint8Array;
+  probe: (subtle: SubtleCrypto) => Promise<unknown>;
+  verify: typeof verifyJwkOwnerProof;
+  verifyWebauthn?: typeof verifyWebauthnOwnerProof;
+};
+
+const ML_DSA_CONTEXT = "mfid.document-proof.v1";
+const ALGORITHMS = new Map<string, AlgorithmDefinition>([
+  ["ES256", {
+    name: "ES256",
+    class: "classical",
+    kty: "EC",
+    curve: "P-256",
+    normalize: normalizePublicP256Jwk,
+    identity: (jwk) => `${jwk.x}.${jwk.y}`,
+    derivationInput: (jwk) => concatBytes(b64urlToBytes(jwk.x!), b64urlToBytes(jwk.y!)),
+    probe: (subtle) => importEs256Key(subtle, {
+      kty: "EC",
+      crv: "P-256",
+      x: "axfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpY",
+      y: "T-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU",
+    }),
+    verify: verifyJwkOwnerProof,
+    verifyWebauthn: verifyWebauthnOwnerProof,
+  }],
+  [ML_DSA_65, {
+    name: ML_DSA_65,
+    class: "pq",
+    kty: "AKP",
+    context: ML_DSA_CONTEXT,
+    signatureLength: ML_DSA_65_SIGNATURE_LENGTH,
+    normalize: normalizeMlDsaJwk,
+    identity: (jwk) => jwk.pub!,
+    derivationInput: (jwk) => concatBytes(
+      new TextEncoder().encode("mfid-key:ML-DSA-65\0"),
+      b64urlToBytes(jwk.pub!)
+    ),
+    probe: probeMlDsa65,
+    verify: verifyMlDsaOwnerProof,
+  }],
+]);
+
+class AlgorithmError extends Error {
+  constructor(readonly code: "UNSUPPORTED_ALGORITHM" | "ALGORITHM_UNAVAILABLE", algorithm: string) {
+    super(`${code}: ${algorithm}`);
+  }
+}
+
+const availability = new WeakMap<SubtleCrypto, Map<string, Promise<boolean>>>();
+
+export async function supportsVerification(algorithm: string): Promise<boolean> {
+  const definition = ALGORITHMS.get(algorithm);
+  const subtle = globalThis.crypto?.subtle;
+  if (!definition || !subtle) return false;
+  let cache = availability.get(subtle);
+  if (!cache) {
+    cache = new Map();
+    availability.set(subtle, cache);
+  }
+  let probe = cache.get(algorithm);
+  if (!probe) {
+    probe = Promise.resolve().then(() => definition.probe(subtle)).then(() => true, () => false);
+    cache.set(algorithm, probe);
+  }
+  return probe;
+}
+
+function requireAlgorithm(name: string): AlgorithmDefinition {
+  const algorithm = ALGORITHMS.get(name);
+  if (!algorithm) throw new AlgorithmError("UNSUPPORTED_ALGORITHM", name);
+  return algorithm;
+}
+
+function algorithmForKey(jwk: MfidPublicJwk): AlgorithmDefinition {
+  if (!jwk || typeof jwk !== "object" || Array.isArray(jwk)) throw new Error("invalid publicKeyJwk");
+  if (jwk.kty === "AKP") {
+    if (typeof jwk.alg !== "string" || !jwk.alg) throw new Error("publicKeyJwk.alg required for AKP");
+    const algorithm = requireAlgorithm(jwk.alg);
+    if (algorithm.kty === jwk.kty) return algorithm;
+    throw new Error("publicKeyJwk.alg does not match AKP key type");
+  }
+  if (typeof jwk.kty !== "string" || !jwk.kty) throw new Error("invalid publicKeyJwk.kty");
+  if (jwk.kty === "EC") {
+    if (typeof jwk.crv !== "string" || !jwk.crv) throw new Error("invalid publicKeyJwk.crv");
+    for (const algorithm of ALGORITHMS.values()) {
+      if (algorithm.kty === jwk.kty && algorithm.curve === jwk.crv) return algorithm;
+    }
+  }
+  throw new AlgorithmError("UNSUPPORTED_ALGORITHM", jwk.kty === "EC" ? `EC/${jwk.crv}` : jwk.kty);
+}
+
+function normalizeOwnerKey(jwk: MfidPublicJwk): MfidPublicJwk {
+  return algorithmForKey(jwk).normalize(jwk);
+}
+
+function ownerKeyId(jwk: MfidPublicJwk): string {
+  const algorithm = algorithmForKey(jwk);
+  return `${algorithm.name}:${algorithm.identity(jwk)}`;
+}
+
+function normalizeMlDsaJwk(jwk: MfidPublicJwk): MfidAkpPublicJwk {
+  assertValidation(assertAllowedKeys(jwk as Record<string, unknown>, ["kty", "alg", "pub"]));
+  const { pub } = jwk;
+  if (typeof pub !== "string" || pub.length !== Math.ceil(ML_DSA_65_PUBLIC_KEY_LENGTH * 4 / 3) ||
+      !new RegExp(PUBLIC_ML_DSA_JWK_SCHEMA.properties.pub.pattern).test(pub)) {
+    throw new Error("invalid publicKeyJwk.pub");
+  }
+  return { kty: "AKP", alg: ML_DSA_65, pub };
+}
+
+function importEs256Key(subtle: SubtleCrypto, jwk: JsonWebKey): Promise<CryptoKey> {
+  return subtle.importKey("jwk", jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+}
+
+async function verifyMlDsaOwnerProof(jwk: MfidPublicJwk, signature: string, challengeHash: string): Promise<ValidationResult> {
+  const encoder = new TextEncoder();
+  try {
+    const verified = await verifyMlDsa65(
+      b64urlToBytes(jwk.pub!),
+      b64urlToBytes(signature),
+      encoder.encode(challengeHash),
+      encoder.encode(ML_DSA_CONTEXT)
+    );
+    if (verified) return { ok: true };
+  } catch (error) {
+    if (error instanceof MlDsaUnavailableError ||
+        (error instanceof DOMException && error.name === "NotSupportedError")) {
+      throw new AlgorithmError("ALGORITHM_UNAVAILABLE", ML_DSA_65);
+    }
+  }
+  return { ok: false, error: "proof signature verification failed" };
 }
 
 function maxOwnerIndexFromProofChain(did: string, proofChain: MfidProofChainV1): number {

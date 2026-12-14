@@ -1,0 +1,88 @@
+{
+  "didDocument": {
+    "$schema": "https://myfield.one/v1/schemas/mfid-document.json",
+    "@context": [
+      "https://www.w3.org/ns/did/v1",
+      "https://w3id.org/security/suites/jws-2020/v1"
+    ],
+    "id": "did:mfid:16a7ed6d45b6e4dce63fb77b5d1ef964",
+    "verificationMethod": [
+      {
+        "id": "did:mfid:16a7ed6d45b6e4dce63fb77b5d1ef964#owner-0",
+        "type": "JsonWebKey2020",
+        "controller": "did:mfid:16a7ed6d45b6e4dce63fb77b5d1ef964",
+        "publicKeyJwk": {
+          "kty": "EC",
+          "crv": "P-256",
+          "x": "kJMlwaB5QCk4qNVgM6mg982HaJaY_9Wlxb4AsCzPnx4",
+          "y": "1kgri8Lc2iJhs71vCGnYcvdGRC1MFFqraTWDisvI5I8"
+        }
+      }
+    ],
+    "authentication": [
+      "did:mfid:16a7ed6d45b6e4dce63fb77b5d1ef964#owner-0"
+    ],
+    "capabilityInvocation": [
+      "did:mfid:16a7ed6d45b6e4dce63fb77b5d1ef964#owner-0"
+    ],
+    "assertionMethod": [
+      "did:mfid:16a7ed6d45b6e4dce63fb77b5d1ef964#owner-0"
+    ],
+    "version": 1
+  },
+  "proofChain": {
+    "$schema": "https://myfield.one/v1/schemas/mfid-proof-chain.json",
+    "did": "did:mfid:16a7ed6d45b6e4dce63fb77b5d1ef964",
+    "entries": [
+      {
+        "version": 1,
+        "document": {
+          "$schema": "https://myfield.one/v1/schemas/mfid-document.json",
+          "@context": [
+            "https://www.w3.org/ns/did/v1",
+            "https://w3id.org/security/suites/jws-2020/v1"
+          ],
+          "id": "did:mfid:16a7ed6d45b6e4dce63fb77b5d1ef964",
+          "verificationMethod": [
+            {
+              "id": "did:mfid:16a7ed6d45b6e4dce63fb77b5d1ef964#owner-0",
+              "type": "JsonWebKey2020",
+              "controller": "did:mfid:16a7ed6d45b6e4dce63fb77b5d1ef964",
+              "publicKeyJwk": {
+                "kty": "EC",
+                "crv": "P-256",
+                "x": "kJMlwaB5QCk4qNVgM6mg982HaJaY_9Wlxb4AsCzPnx4",
+                "y": "1kgri8Lc2iJhs71vCGnYcvdGRC1MFFqraTWDisvI5I8"
+              }
+            }
+          ],
+          "authentication": [
+            "did:mfid:16a7ed6d45b6e4dce63fb77b5d1ef964#owner-0"
+          ],
+          "capabilityInvocation": [
+            "did:mfid:16a7ed6d45b6e4dce63fb77b5d1ef964#owner-0"
+          ],
+          "assertionMethod": [
+            "did:mfid:16a7ed6d45b6e4dce63fb77b5d1ef964#owner-0"
+          ],
+          "version": 1
+        },
+        "proofs": [
+          {
+            "type": "jwk.sign",
+            "verificationMethod": "did:mfid:16a7ed6d45b6e4dce63fb77b5d1ef964#owner-0",
+            "alg": "ES256",
+            "challengeHash": "4bddce9c7c66e7e0914655c89760b8db5f0b5b611d2e0ca2516dcfa66e2dbf63",
+            "signature": "UQ8tqr4VTHOtB6diXKRQxfJN3Tw4OkoqQrdhWoK55ZZ695IIwdCj4uBe23qjQ18c4rMuenAbnx-OlamhrKwz1A"
+          }
+        ],
+        "documentHash": "6d32499213ad73c8178fc60ebcedec8de01e18e5cc12368900fe458e5502d9f3",
+        "chainHash": "03592aa98a08b12c281d134c3b678dc40bc0d781b80593b2b90007402f6f9422"
+      }
+    ],
+    "chainHeadHash": "03592aa98a08b12c281d134c3b678dc40bc0d781b80593b2b90007402f6f9422"
+  },
+  "policy": {
+    "createOwnerProofs": "all-owners"
+  }
+}

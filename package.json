@@ -1,7 +1,7 @@
 {
   "name": "@myfield/mfid",
   "description": "mfid DID method/profile v1 implementation.",
-  "version": "0.9.0",
+  "version": "0.10.0-alpha.0",
   "license": "Apache-2.0",
   "author": "OPENTECH AI PTE. LTD.",
   "homepage": "https://github.com/myfield-one/mfid",
@@ -47,6 +47,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "example:minimal": "npm run build && node examples/minimal.mjs",
+    "example:ml-dsa": "npm run build && node examples/ml-dsa.mjs",
+    "example:verify": "npm run build && node examples/verify-profiles.mjs",
     "prepack": "npm run build",
     "test": "npm run build && node --test test/*.test.mjs",
     "typecheck": "tsc --noEmit"
@@ -54,5 +56,8 @@
   "devDependencies": {
     "@types/node": "^25.5.2",
     "typescript": "5.5.4"
+  },
+  "optionalDependencies": {
+    "@noble/post-quantum": "0.8.0"
   }
 }
