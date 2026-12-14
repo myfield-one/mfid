@@ -52,8 +52,13 @@ threshold, or joint-governance rules are future extensions.
 ## Update Coverage
 
 Update entries must prove continuity from the previous owner set. At least one
-current owner proof and one next-state owner proof are mandatory. A retained
-owner proof may satisfy both current and next-state owner coverage.
+proof from a current owner of the highest algorithm class and one next-state
+owner proof are mandatory. A retained owner proof may satisfy both current and
+next-state owner coverage.
+
+If the previous set includes ML-DSA-65, a previous ML-DSA-65 owner must sign,
+even when the update removes the last post-quantum owner. Subsequent updates
+use the highest class in their own previous owner set.
 
 ## Forks And Merge
 
@@ -63,6 +68,11 @@ and `chainHeadHash` must match the last entry's `chainHash`.
 
 Fork choice, conflict resolution, and merge policy are future extensions, not
 mfid v1 proof-chain rules.
+
+A verifier given a trusted `{ version, documentHash }` pin requires a fully
+verified chain with the same document hash at that version. Different valid
+proofs for the same document do not affect the pin. An older head or a
+different document at the pinned version yields `NOT_DESCENDANT`.
 
 ## Owner Proofs
 

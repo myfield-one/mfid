@@ -7,12 +7,26 @@ on:
 
 jobs:
   test:
+    strategy:
+      matrix:
+        include:
+          - node: "20"
+            ml_dsa: missing
+          - node: "22"
+            ml_dsa: missing
+          - node: "24.7.0"
+            ml_dsa: import-only
+          - node: "24"
+            ml_dsa: full
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
-      - run: npm install
+          node-version: "${{ matrix.node }}"
+      - run: npm ci
       - run: npm run typecheck
       - run: npm test
+        env:
+          MFID_TEST_NATIVE_ML_DSA: "${{ matrix.ml_dsa }}"
+      - run: npm run example:verify

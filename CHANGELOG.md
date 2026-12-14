@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.10.0-alpha.0
+
+- Add ML-DSA-65 Owner proofs, AKP public keys, and algorithm-aware DID
+  derivation. Verification prefers WebCrypto with optional noble fallback.
+- Require a previous PQ Owner proof when the previous document has a PQ Owner.
+- Add document-state pinning and `supportsVerification`. Require WebAuthn
+  options only for chains with WebAuthn proofs.
+
+### Upgrade from 0.9.0
+
+- Signed ES256 v1 profiles verify as-is.
+- Pass the signing Owner's `{ publicKeyJwk }` to
+  `prepareMfidDocumentProof(document, signer)`.
+- Deploy `@myfield/mfid@0.10.0` to clients and services that verify the profile
+  before adding an ML-DSA-65 Owner. Version `0.9.0` cannot verify chains with
+  past or present ML-DSA-65 Owners.
+
 ## 0.9.0
 
 First public release.

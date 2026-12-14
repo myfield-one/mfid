@@ -3,3 +3,8 @@ mfid
 Copyright 2026 OPENTECH AI PTE. LTD.
 
 This package contains the mfid DID method/profile v1 implementation.
+
+ML-DSA-65 signature-verification sample data is from the National Institute
+of Standards and Technology (NIST) ACVP Server. The mfid fixture selects
+four cases and joins the inputs with their expected results. Source revision
+and case identifiers are recorded in docs/test-vectors.md.

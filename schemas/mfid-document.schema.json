@@ -59,28 +59,55 @@
             "type": "string"
           },
           "publicKeyJwk": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "kty",
-              "crv",
-              "x",
-              "y"
-            ],
-            "properties": {
-              "kty": {
-                "const": "EC"
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kty",
+                  "crv",
+                  "x",
+                  "y"
+                ],
+                "properties": {
+                  "kty": {
+                    "const": "EC"
+                  },
+                  "crv": {
+                    "const": "P-256"
+                  },
+                  "x": {
+                    "type": "string"
+                  },
+                  "y": {
+                    "type": "string"
+                  }
+                }
               },
-              "crv": {
-                "const": "P-256"
-              },
-              "x": {
-                "type": "string"
-              },
-              "y": {
-                "type": "string"
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kty",
+                  "alg",
+                  "pub"
+                ],
+                "properties": {
+                  "kty": {
+                    "const": "AKP"
+                  },
+                  "alg": {
+                    "enum": [
+                      "ML-DSA-65"
+                    ]
+                  },
+                  "pub": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{2602}[AEIMQUYcgkosw048]$"
+                  }
+                }
               }
-            }
+            ]
           }
         }
       }

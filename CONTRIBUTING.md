@@ -13,8 +13,13 @@ they need discussion before a PR.
 
 ## Development
 
+Install optional dependencies to run the suite. CI runs the verification suite
+with native WebCrypto on current Node.js 24 and with noble on Node.js 20, 22,
+and 24.7. The cross-backend signing test requires native non-empty context
+support, which starts at Node.js 24.8.
+
 ```sh
-npm install
+npm ci
 npm run typecheck
 npm test
 ```

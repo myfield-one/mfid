@@ -385,7 +385,7 @@ test("document hash and challenge hash use separate domain-separated payloads", 
   const created = await createMfidDocument({
     genesisOwner: { publicKeyJwk: publicJwk(GENESIS_PRIVATE_JWK) },
   });
-  const prepared = await prepareMfidDocumentProof(created.document);
+  const prepared = await prepareMfidDocumentProof(created.document, created.document.verificationMethod[0]);
   assert.equal(prepared.documentHash, await computeMfidDocumentHash(created.document));
   assert.notEqual(prepared.documentHash, prepared.challengeHash);
   assert.deepEqual(prepared.proofPayload, {
